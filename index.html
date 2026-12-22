@@ -136,9 +136,9 @@ const PAPERS={ruled:'Ruled',grid:'Grid',dots:'Dotted',cornell:'Cornell',blank:'B
 const INK='#171a35',INKS=[INK,'#2436c7','#d42f3a','#0f8f6a','#f0851f','#8a3fc0'],HLS=['#ffe14d','#8ef0a5','#8fd6ff','#ffa9d0','#ffbf80'];
 let books=[],pages={},hist={},book=null,pi=0,tool='pen',v={x:0,y:0,s:1},sel=new Set(),drag=null,cur=null,lasso=null,er=null,ed=null,penSeen=false;
 let clip=[],sort='new',peek=new Set(),rec=null,ply=null,rv=null,folder='',trash=false;const TAPES=['#ff8f6b','#5bbf9b','#7aa2f7','#f2b632','#c58be0'],DAY=864e5;
-let O={ink:{sm:1},tape:{c:TAPES[0],w:50},pen:{c:INK,w:4},ball:{c:'#2436c7',w:3},hl:{c:HLS[0],w:26},shape:{c:'#d42f3a',w:4,k:'line'},text:{c:INK,w:32,f:'Kalam'},eraser:{w:24,k:'stroke'}};
+let O={ink:{sm:2},tape:{c:TAPES[0],w:50},pen:{c:INK,w:4},ball:{c:'#2436c7',w:3},hl:{c:HLS[0],w:26},shape:{c:'#d42f3a',w:4,k:'line'},text:{c:INK,w:32,f:'Kalam'},eraser:{w:24,k:'stroke'}};
 try{sort=localStorage.inkleafSort||'new'}catch{}
-try{const o=JSON.parse(localStorage.inkleafTools||'{}');for(const k in O)Object.assign(O[k],o[k])}catch{}
+try{const o=JSON.parse(localStorage.inkleafTools||'{}');if(o.ink&&!o.ink.v)delete o.ink;for(const k in O)Object.assign(O[k],o[k]);O.ink.v=2}catch{}
 /* storage */
 let idb=null,saveFail=false;
 const open=()=>new Promise(r=>{try{const q=indexedDB.open('inkleaf',2);q.onupgradeneeded=()=>{for(const n of['books','pages','pics','snaps','audio'])if(!q.result.objectStoreNames.contains(n))q.result.createObjectStore(n)};q.onblocked=()=>toast('Close other Inkleaf tabs to finish updating.');q.onsuccess=()=>{q.result.onversionchange=()=>q.result.close();r(q.result)};q.onerror=()=>r(null)}catch{r(null)}});
@@ -167,12 +167,22 @@ const wrap=(c,t)=>{const out=[];for(const para of t.text.split('\n')){let l='';f
 const mc=document.createElement('canvas').getContext('2d'),font=t=>`${t.size}px ${t.f=='Onest'?'Onest,sans-serif':'Kalam,cursive'}`;
 const textH=t=>{mc.font=font(t);return wrap(mc,t).length*t.size*1.35};
 const shade=(c,tone)=>c==INK&&tone=='night'?'#eceefd':c;
-/* steadies a stroke: even spacing, then smoothing that keeps its size, its corners and the point under the pen */
-const refine=(p,level)=>{if(!level||p.length<12)return p;const q=[[p[0],p[1],p[2]]],gap=2.5;let l=q[0];for(let i=3;i<p.length;i+=3){let d=Math.hypot(p[i]-l[0],p[i+1]-l[1]);while(d>=gap){const k=gap/d;l=[l[0]+(p[i]-l[0])*k,l[1]+(p[i+1]-l[1])*k,l[2]+(p[i+2]-l[2])*k];q.push(l);d=Math.hypot(p[i]-l[0],p[i+1]-l[1])}}
- const e=p.length-3;if(Math.hypot(p[e]-l[0],p[e+1]-l[1])>.3)q.push([p[e],p[e+1],p[e+2]]);const n=q.length;if(n<5)return p;
- const bend=q.map((k,i)=>{if(i<4||i>n-5)return 1;const a=q[i-4],b=q[i+4],x=k[0]-a[0],y=k[1]-a[1],u=b[0]-k[0],w=b[1]-k[1];return(x*u+y*w)/((Math.hypot(x,y)*Math.hypot(u,w))||1)}),fix=bend.map((c,i)=>!i||i==n-1||(c<(level>1?-.45:-.1)&&c<=Math.min(...bend.slice(Math.max(0,i-4),i+5))));
- let a=q;const pass=f=>{a=a.map((k,i)=>{if(!i||i==n-1)return k;const b=a[i-1],c=a[i+1],z=k[2]+.5*((b[2]+c[2])/2-k[2]);return fix[i]?[k[0],k[1],z]:[k[0]+f*((b[0]+c[0])/2-k[0]),k[1]+f*((b[1]+c[1])/2-k[1]),z]})};
- for(let i=0;i<(level>1?30:7);i++){pass(.6);pass(level>1?-.612:-.63)}pass(.4);return a.flat()};
+/* steadies a stroke. Fast writing reaches us as a few far-apart points, so first a curve is run through them;
+   then each piece between sharp corners is smoothed, more for big sweeping lines and less for small letters */
+const blur=(q,sd)=>{const n=q.length,R=Math.min(n-1,Math.ceil(sd*2.6));if(R<1)return q;const g=[];let sum=0;for(let i=-R;i<=R;i++){const k=Math.exp(-i*i/(2*sd*sd));g.push(k);sum+=k}const A=q[0],Z=q[n-1];
+ return q.map((k,i)=>{if(!i||i==n-1)return k;let x=0,y=0,z=0;for(let j=-R;j<=R;j++){const m=i+j,w=g[j+R];if(m<0){const o=q[-m];x+=w*(2*A[0]-o[0]);y+=w*(2*A[1]-o[1]);z+=w*o[2]}else if(m>=n){const o=q[2*n-2-m];x+=w*(2*Z[0]-o[0]);y+=w*(2*Z[1]-o[1]);z+=w*o[2]}else{const o=q[m];x+=w*o[0];y+=w*o[1];z+=w*o[2]}}return[x/sum,y/sum,z/sum]})};
+const refine=(p,level)=>{if(!level||p.length<9)return p;const r=[];for(let i=0;i<p.length;i+=3){const l=r[r.length-1];if(!l||Math.hypot(p[i]-l[0],p[i+1]-l[1])>.6||i==p.length-3)r.push([p[i],p[i+1],p[i+2]])}if(r.length<3)return p;
+ const c=[],G=2;for(let i=0;i<r.length-1;i++){const b=r[i],d=r[i+1],a=r[i-1]||[2*b[0]-d[0],2*b[1]-d[1]],e=r[i+2]||[2*d[0]-b[0],2*d[1]-b[1]],D=(m,n)=>Math.max(.01,Math.sqrt(Math.hypot(m[0]-n[0],m[1]-n[1]))),u=D(a,b),v=D(b,d),w=D(d,e),n=Math.max(1,Math.ceil(v*v/G));
+  const tan=k=>[((b[k]-a[k])/u-(d[k]-a[k])/(u+v)+(d[k]-b[k])/v)*v,((d[k]-b[k])/v-(e[k]-b[k])/(v+w)+(e[k]-d[k])/w)*v],X=tan(0),Y=tan(1);for(let j=0;j<n;j++){const t=j/n,t2=t*t,t3=t2*t,h=2*t3-3*t2+1,o=t3-2*t2+t,g=3*t2-2*t3,f=t3-t2;c.push([h*b[0]+o*X[0]+g*d[0]+f*X[1],h*b[1]+o*Y[0]+g*d[1]+f*Y[1],b[2]+(d[2]-b[2])*t])}}c.push(r[r.length-1]);
+ let q=[c[0]],L=0,need=G;for(let i=1;i<c.length;i++){let l=c[i-1],d=Math.hypot(c[i][0]-l[0],c[i][1]-l[1]);L+=d;while(d>=need){const k=need/d;l=l.map((z,m)=>z+(c[i][m]-z)*k);q.push(l);d-=need;need=G}need-=d}const z=c[c.length-1],ql=q[q.length-1];if(Math.hypot(z[0]-ql[0],z[1]-ql[1])<G*.5&&q.length>1)q.pop();q.push(z);const n=q.length;if(n<5)return p;
+ const m=blur(q,1.6),bend=m.map((k,i)=>{const w=Math.min(5,i,n-1-i);if(w<3)return 1;const a=m[i-w],b=m[i+w],x=k[0]-a[0],y=k[1]-a[1],u=b[0]-k[0],v=b[1]-k[1];return(x*u+y*v)/((Math.hypot(x,y)*Math.hypot(u,v))||1)});
+ /* a real corner turns all at once; a small round loop turns gradually */
+ const snap=i=>{const a=m[i-2],k=m[i],b=m[i+2],x=k[0]-a[0],y=k[1]-a[1],u=b[0]-k[0],v=b[1]-k[1];return(x*u+y*v)/((Math.hypot(x,y)*Math.hypot(u,v))||1)<.1};
+ const cut=[0];for(let i=3;i<n-3;i++)if(bend[i]<-.35&&snap(i)&&bend[i]<=Math.min(...bend.slice(Math.max(0,i-5),i+6))&&i-cut[cut.length-1]>4)cut.push(i);cut.push(n-1);
+ const out=[];for(let s=0;s<cut.length-1;s++){const i=cut[s],j=cut[s+1],part=q.slice(i,j+1);if(s)part[0]=m[i];if(s<cut.length-2)part[part.length-1]=m[j];const calm=blur(part,3);let T=0;for(let k=2;k<calm.length;k++){const a=calm[k-2],b=calm[k-1],e=calm[k];let t=Math.atan2(e[1]-b[1],e[0]-b[0])-Math.atan2(b[1]-a[1],b[0]-a[0]);T+=Math.abs(Math.atan2(Math.sin(t),Math.cos(t)))}
+  const R=(j-i)*G/Math.max(T,.15),sd=clamp(R*(level>1?.42:.24),level>1?4.5:2.6,level>1?26:10)/G,one=blur(part,sd),two=blur(one,sd);/* adding back what blurring removed keeps letters full size */
+  const f=one.map((k,x)=>[2*k[0]-two[x][0],2*k[1]-two[x][1],two[x][2]]);out.push(...(s?f.slice(1):f))}
+ return out.flat()};
 const steady=t=>t.sharp||t.snapped||!/^(pen|ball|hl)$/.test(t.k)?t:{...t,p:refine(t.p,+O.ink.sm)};
 /* a pen stroke becomes one filled outline: width follows pressure, ends taper, sharp corners start a new piece */
 const inks=new WeakMap(),inkOf=t=>{let o=t!=cur&&inks.get(t);if(o)return o;o=new Path2D();const p=t.p,q=[];for(let i=0;i<p.length;i+=3){const l=q[q.length-1];if(!l||Math.hypot(p[i]-l[0],p[i+1]-l[1])>.4)q.push([p[i],p[i+1],p[i+2]])}
@@ -288,7 +298,7 @@ let easeId=0;const settle=()=>{const d=pulled();$('pull').hidden=true;if(d>0&&pi
  const e=edges(),tx=clamp(v.x,e.x0,e.x1),ty=clamp(v.y,e.y0,e.y1),fx=v.x,fy=v.y;if(Math.hypot(tx-fx,ty-fy)<1)return;const id=++easeId,t0=performance.now(),D=matchMedia('(prefers-reduced-motion:reduce)').matches?1:180,step=()=>{if(id!=easeId||!book)return;const k=Math.min(1,(performance.now()-t0)/D),q=1-(1-k)**3;sliding();v.x=fx+(tx-fx)*q;v.y=fy+(ty-fy)*q;zoomed();if(k<1)requestAnimationFrame(step)};step()};
 /* neaten: smooth each stroke, find the written lines, level them and rest them on the paper's rules */
 const mid=l=>[...l].sort((a,b)=>a-b)[l.length>>1];
-const neaten=(list,paper)=>{const out=new Map();if(!list.length)return out;const S=list.map(t=>{const n={...t,p:refine(t.p,1)},b=box(n);return{t:n,x0:b[0],x1:b[2],y0:b[1],y1:b[3],h:b[3]-b[1],cy:(b[1]+b[3])/2}}),big=S.filter(k=>k.h>8),H=big.length?mid(big.map(k=>k.h)):0;S.forEach(k=>out.set(k.t.id,k.t));
+const neaten=(list,paper)=>{const out=new Map();if(!list.length)return out;const S=list.map(t=>{const n={...t,p:refine(t.p,2)},b=box(n);return{t:n,x0:b[0],x1:b[2],y0:b[1],y1:b[3],h:b[3]-b[1],cy:(b[1]+b[3])/2}}),big=S.filter(k=>k.h>8),H=big.length?mid(big.map(k=>k.h)):0;S.forEach(k=>out.set(k.t.id,k.t));
  if(!H||H>130||S.some(k=>k.h>H*4.5))return out;/* a drawing: only smooth it */
  const L=[];for(const k of S.filter(k=>k.h>=H*.4).sort((a,b)=>a.x0-b.x0)){let best=null,d=H*.85;for(const l of L){const e=Math.abs(l.at-k.cy);if(e<d){d=e;best=l}}if(!best)L.push(best={k:[],at:k.cy});best.k.push(k);best.at=best.at*.5+k.cy*.5}if(!L.length)return out;
  for(const k of S.filter(k=>k.h<H*.4)){const near=l=>Math.min(...l.k.map(m=>Math.max(0,m.x0-k.x1,k.x0-m.x1)+Math.abs(m.cy-k.cy)));L.reduce((a,b)=>near(b)<near(a)?b:a).k.push(k)}
